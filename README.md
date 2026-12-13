@@ -1,6 +1,6 @@
 # 🚀 LinkedIn AI Sourcing Agent
 
-An AI-powered tool that automates the hiring pipeline — from sourcing LinkedIn profiles to scoring candidates and generating personalized outreach — using **FastAPI**, **Groq API**, and **Google Programmable Search**.
+An AI-powered tool that automates the hiring pipeline — from sourcing LinkedIn profiles to scoring candidates and generating personalized outreach — using **FastAPI**, **Groq**, and **Brave Search** or **Google Custom Search**.
 
 > ✅ **Frontend Live**: [ai-hiring-agent.vercel.app](https://ai-hiring-agent.vercel.app)
 > ⚙️ **Backend API**: [Hugging Face Space](https://AMD8-Agent.hf.space)
@@ -27,14 +27,13 @@ An AI-powered tool that automates the hiring pipeline — from sourcing LinkedIn
 
 ### 🤖 **AI & APIs**
 
-* **Groq API** (with LLaMA 3-70B): Candidate analysis & message generation
-* **Google Programmable Search Engine (PSE)**: Sourcing real LinkedIn profiles
-* **OpenAI Compatible Interface** (optional future extension)
+* **Groq API** with configurable `GROQ_MODEL` for profile analysis, scoring, and outreach
+* **Brave Search API** or **Google Custom Search JSON API** for publicly indexed LinkedIn profiles
 
 ### 🧪 Dev Tools
 
 * **venv**: Python virtual environment
-* **Requests / httpx**: API communication
+* **httpx** for search provider requests
 * **Regex + Sets**: Fast, rule-based scoring system
 * **Environment Variables (`.env`)**: Secure API key management
 
@@ -44,10 +43,11 @@ An AI-powered tool that automates the hiring pipeline — from sourcing LinkedIn
 
 ### 🔍 Smart Candidate Search
 
-* LinkedIn profile discovery using Google PSE
-* Optional Groq/LLaMA-based AI profile analysis
-* Fallback dummy data when APIs are unavailable
-* Fast search mode for lightweight usage
+* Public LinkedIn profile discovery with URL validation and deduplication
+* Optional Groq analysis of the search result title and snippet
+* Fast Search skips Groq entirely
+* Enter a role, up to six skills, location, or seniority to focus search. A role or skill can also start a search without a pasted job description.
+* Zero matches return an empty result. Provider errors return a message identifying the source of the failure.
 
 ### 📊 Intelligent Scoring
 
@@ -60,6 +60,7 @@ An AI-powered tool that automates the hiring pipeline — from sourcing LinkedIn
 * Groq API-based outreach message generation
 * Customized, context-aware messages
 * Copy-to-clipboard enabled
+* Save candidates to a shortlist in your browser and export it to CSV.
 
 ### 🖥️ Clean UI
 
@@ -81,33 +82,38 @@ An AI-powered tool that automates the hiring pipeline — from sourcing LinkedIn
 
 ## 🚀 Quick Start (Local)
 
-### 1. Clone & Setup
+### 1. Install dependencies
 
 ```bash
-git clone <repo-url>
-cd synapse_project
-python -m venv senv
-source senv/bin/activate
-pip install -r requirements.txt
+git clone https://github.com/AnmolManiDubey/AI-Hiring-Agent.git
+cd AI-Hiring-Agent
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r backend/requirements.txt
 ```
 
-### 2. Configure Environment
+### 2. Configure search and AI
 
-`.env` file in root:
+Create a `.env` in the repository root.
 
-```env
-GOOGLE_API_KEY=your_google_key
-GOOGLE_SEARCH_ENGINE_ID=your_engine_id
+```dotenv
+SEARCH_PROVIDER=brave
+BRAVE_SEARCH_API_KEY=your_brave_key
 GROQ_API_KEY=your_groq_key
+GROQ_MODEL=openai/gpt-oss-20b
 ```
 
-### 3. Run Locally
+Groq is optional. With no Groq key, search uses local query extraction, scoring uses the rule-based rubric, and outreach uses a template.
+
+Existing Google customers can set `SEARCH_PROVIDER=google`, `GOOGLE_API_KEY`, and `GOOGLE_SEARCH_ENGINE_ID`. Google has closed Custom Search JSON API to new customers and lists January 1, 2027 as the transition deadline. [Google Custom Search JSON API overview](https://developers.google.com/custom-search/v1/overview)
+
+### 3. Run locally
 
 ```bash
-cd backend
-python enhanced_main.py
-# Open http://localhost:8000/frontend
+python -m uvicorn backend.app.enhanced_main:app --reload
 ```
+
+Open [the local app](http://localhost:8000/frontend) or [the local API docs](http://localhost:8000/docs). See [DEPLOYMENT.md](./DEPLOYMENT.md) for the hosted update.
 
 ---
 
@@ -115,44 +121,23 @@ python enhanced_main.py
 
 | Endpoint         | Method | Description                    |
 | ---------------- | ------ | ------------------------------ |
-| `/search`        | POST   | AI-powered candidate search    |
-| `/score`         | POST   | Candidate scoring with AI      |
+| `/search`        | POST   | Candidate search with optional AI analysis |
+| `/search-fast`   | POST   | Search without AI              |
+| `/score`         | POST   | Candidate scoring with optional AI |
+| `/score-fast`    | POST   | Rule-based scoring             |
 | `/outreach`      | POST   | Generate personalized outreach |
 | `/full-pipeline` | POST   | End-to-end pipeline            |
-| `/health`        | GET    | API health check               |
+| `/health`        | GET    | API liveness and provider configuration |
 
 Open [API Docs](https://AMD8-Agent.hf.space/docs) for full details.
 
 ---
 
-## 🧠 Data Flow
+## How it works
 
-```
-Job Description ➝ Search Candidates ➝ Score Profiles ➝ Generate Outreach
-           ⬑─────────────── AI-enhanced via Groq & Google APIs ────────────────⬎
-```
-## 🧠 How It Works
-1. Search: Google PSE → LinkedIn profiles → optional AI parsing
-
-2. Score: Keyword + AI-based rubric scoring
-
-3. Outreach: Personalized messaging using candidate-job match
-
----
-
-## 🛠 Project Structure (Simplified)
-
-```
-synapse_project/
-├── agent.py              # LinkedIn search logic
-├── scoring.py            # Rule-based scoring
-├── outreach.py           # Outreach generation
-├── backend/              # FastAPI server (enhanced_main.py)
-├── frontend/             # Web UI (served from Vercel)
-├── requirements.txt      # Python dependencies
-```
-
----
+1. Search public LinkedIn profile URLs using the selected search provider.
+2. Rank profiles using the evidence available in their titles and snippets, with optional Groq scoring.
+3. Generate outreach drafts for the top five results for review and copying.
 
 ## 🙌 Contributing
 
@@ -165,16 +150,3 @@ synapse_project/
 ## 📄 License
 
 This project is licensed under the [MIT License](./LICENSE).
-
----
-
-**Built with ❤️ to accelerate technical hiring.**
-
----
-
-Let me know if you’d like:
-
-* A **badge section** (build passing, hosted on Vercel, etc.)
-* A **GitHub project board**
-* **User docs** (e.g. for recruiters using the web interface)
-  and I can help you add that too.

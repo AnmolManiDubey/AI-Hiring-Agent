@@ -139,3 +139,7 @@ Dockerfile.local
 
 # Azure
 .azure/
+
+# Search regression suite
+!tests/
+!tests/test_search.py
