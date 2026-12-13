@@ -11,6 +11,7 @@ from .ai import groq_client, groq_model
 
 logger = logging.getLogger(__name__)
 PROFILE_PATH = re.compile(r"/in/([\w%-]+)/?", re.IGNORECASE)
+BRAVE_PROFILE_GOGGLE = "/in/$boost=10,site=linkedin.com"
 QUERY_WORD = re.compile(r"[\w+#][\w.+#/-]*")
 QUERY_STOP_WORDS = set(
     "a an and are as at be by for from have hiring in is looking must of on or our "
@@ -87,8 +88,9 @@ class EnhancedLinkedInSourcingAgent:
                 response = client.get(
                     "https://api.search.brave.com/res/v1/web/search",
                     params={
-                        "q": query, "count": 10, "offset": page, "country": "ALL",
+                        "q": query, "count": 20, "offset": page, "country": "ALL",
                         "result_filter": "web", "text_decorations": "false",
+                        "goggles": BRAVE_PROFILE_GOGGLE,
                     },
                     headers={"X-Subscription-Token": self.brave_key},
                 )
@@ -198,18 +200,25 @@ class EnhancedLinkedInSourcingAgent:
         if not terms:
             raise SearchError(422, "Enter a job title or skills to search for.")
         site = "linkedin.com" if self.provider == "brave" else "linkedin.com/in/"
-        query = f"site:{site} {terms}"
+        queries = [(f"site:{site} {terms}", 3)]
+        words = terms.split()
+        if self.provider == "brave" and len(words) > 4:
+            queries.append((f"site:{site} {' '.join(words[:4])}", 1))
+
         candidates = {}
         with httpx.Client(timeout=8.0) as client:
-            for page in range(3):
-                items, more = self._fetch_page(client, query, page)
-                for item in items:
-                    candidate = self._candidate(item)
-                    if candidate:
-                        candidates.setdefault(candidate["linkedin_url"].lower(), candidate)
-                        if len(candidates) == num_results:
-                            break
-                if len(candidates) >= num_results or not more:
+            for query, page_limit in queries:
+                for page in range(page_limit):
+                    items, more = self._fetch_page(client, query, page)
+                    for item in items:
+                        candidate = self._candidate(item)
+                        if candidate:
+                            candidates.setdefault(candidate["linkedin_url"].lower(), candidate)
+                            if len(candidates) >= num_results:
+                                break
+                    if len(candidates) >= num_results or not more:
+                        break
+                if candidates:
                     break
 
         results = list(candidates.values())

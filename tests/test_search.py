@@ -41,6 +41,8 @@ class SearchTests(unittest.TestCase):
         def handle(request):
             self.assertEqual(request.headers["X-Subscription-Token"], "fixture")
             self.assertEqual(request.url.params["q"], "site:linkedin.com python engineer delhi")
+            self.assertEqual(request.url.params["count"], "20")
+            self.assertEqual(request.url.params["goggles"], "/in/$boost=10,site=linkedin.com")
             results = [
                 {"url": "https://www.linkedin.com/company/fixture"},
                 {"url": "https://example.com/in/not-a-profile"},
@@ -59,6 +61,22 @@ class SearchTests(unittest.TestCase):
         self.assertEqual([item["name"] for item in results], ["Test Person", "Another Person"])
         self.assertEqual(results[0]["linkedin_url"], "https://www.linkedin.com/in/test-person")
         agent.groq_client.chat.completions.create.assert_not_called()
+
+    def test_brave_retries_long_query_that_only_returns_non_profiles(self):
+        agent = self.agent(BRAVE_SEARCH_API_KEY="fixture")
+        job_page = {"url": "https://www.linkedin.com/jobs/view/test-listing"}
+        profile = {"url": "https://in.linkedin.com/in/test-person", "title": "Test Person"}
+
+        with patch.object(agent, "_fetch_page", side_effect=[([job_page], False), ([profile], False)]) as fetch:
+            results = agent.search_linkedin(
+                "Python engineer Delhi Django PostgreSQL", use_ai_analysis=False, num_results=1
+            )
+
+        self.assertEqual([call.args[1:] for call in fetch.call_args_list], [
+            ("site:linkedin.com python engineer delhi django postgresql", 0),
+            ("site:linkedin.com python engineer delhi django", 0),
+        ])
+        self.assertEqual([result["name"] for result in results], ["Test Person"])
 
     def test_zero_results_stay_empty_across_pipeline(self):
         agent = self.agent(SEARCH_PROVIDER="google", GOOGLE_API_KEY="fixture", GOOGLE_SEARCH_ENGINE_ID="test")
