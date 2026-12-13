@@ -453,7 +453,7 @@
     <div class="container">
         <div class="header">
             <h1><i class="fas fa-search"></i> LinkedIn Sourcing Agent</h1>
-            <p>Find, score, and reach out to the best candidates for your role</p>
+            <p>Find public LinkedIn profiles, compare matches, and draft outreach</p>
         </div>
 
         <div class="card">
@@ -462,7 +462,7 @@
             </h2>
             <textarea 
                 id="jobDescription" 
-                class="job-input" 
+                class="job-input" maxlength="10000"
                 placeholder="Enter your job description here...&#10;&#10;Example: We're recruiting for a Software Engineer, ML Research role at Windsurf (the company behind Codeium) - a Forbes AI 50 company building AI-powered developer tools. They're looking for someone to train LLMs for code generation, with $140-300k + equity in Mountain View."
             ></textarea>
             <div class="profile-count-row">
@@ -519,10 +519,9 @@
     </div>
 
     <script>
-        const API_BASE = 'https://AMD8-Agent.hf.space';
-
-
-        
+        const API_BASE = /^\/frontend\/?$/.test(location.pathname)
+            ? location.origin
+            : 'https://amd8-agent.hf.space';
         // Elements
         const jobDescription = document.getElementById('jobDescription');
         const runPipeline = document.getElementById('runPipeline');
@@ -535,107 +534,71 @@
         const outreachMessages = document.getElementById('outreachMessages');
         const candidateCount = document.getElementById('candidateCount');
 
-        // Event listeners
-        runPipeline.addEventListener('click', () => runFullPipeline());
-        searchOnly.addEventListener('click', () => searchCandidates());
-        fastSearch.addEventListener('click', () => fastSearchCandidates());
+        runPipeline.addEventListener('click', () => runSearch('/full-pipeline'));
+        searchOnly.addEventListener('click', () => runSearch('/search'));
+        fastSearch.addEventListener('click', () => runSearch('/search-fast'));
 
-        async function runFullPipeline() {
+        async function runSearch(endpoint) {
             const description = jobDescription.value.trim();
-            const profileCount = parseInt(document.getElementById('profileCount').value);
+            const profileCount = Number(document.getElementById('profileCount').value);
             if (!description) {
-                showError('Please enter a job description');
+                showError('Please enter a job description.');
                 return;
             }
 
             showLoading();
             try {
-                const response = await fetch(`${API_BASE}/full-pipeline`, {
+                const response = await fetch(`${API_BASE}${endpoint}`, {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
+                    headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ description, profile_count: profileCount })
                 });
-
-                if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
+                const data = await response.json().catch(() => null);
+                if (!response.ok || !data) {
+                    const detail = data?.detail;
+                    throw new Error(typeof detail === 'string'
+                        ? detail
+                        : `The API returned an error (HTTP ${response.status}). Please retry.`);
                 }
 
-                const data = await response.json();
-                displayResults(data);
-                showSuccess('Pipeline completed successfully!');
+                const isPipeline = endpoint === '/full-pipeline';
+                const candidates = isPipeline ? data.candidates : data;
+                scoredCandidatesGrid.closest('.card').hidden = !isPipeline || !data.scored_candidates.length;
+                outreachMessages.closest('.card').hidden = !isPipeline || !data.outreach_messages.length;
+                if (isPipeline) {
+                    displayResults(data);
+                } else {
+                    displayCandidates(candidates);
+                    results.classList.add('show');
+                }
             } catch (error) {
-                showError(`Error: ${error.message}`);
+                showError(error.message === 'Failed to fetch'
+                    ? 'Could not connect to the search API. Please retry.'
+                    : error.message);
             } finally {
                 hideLoading();
             }
         }
 
-        async function searchCandidates() {
-            const description = jobDescription.value.trim();
-            const profileCount = parseInt(document.getElementById('profileCount').value);
-            if (!description) {
-                showError('Please enter a job description');
-                return;
-            }
-
-            showLoading();
-            try {
-                const response = await fetch(`${API_BASE}/search`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({ description, profile_count: profileCount })
-                });
-
-                if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
-                }
-
-                const candidates = await response.json();
-                displayCandidates(candidates);
-                results.classList.add('show');
-                showSuccess(`Found ${candidates.length} candidates!`);
-            } catch (error) {
-                showError(`Error: ${error.message}`);
-            } finally {
-                hideLoading();
-            }
+        function escapeHtml(value) {
+            const element = document.createElement('span');
+            element.textContent = String(value ?? '');
+            return element.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
-        async function fastSearchCandidates() {
-            const description = jobDescription.value.trim();
-            const profileCount = parseInt(document.getElementById('profileCount').value);
-            if (!description) {
-                showError('Please enter a job description');
-                return;
-            }
-
-            showLoading();
+        function profileLink(value) {
             try {
-                const response = await fetch(`${API_BASE}/search-fast`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({ description, profile_count: profileCount })
-                });
-
-                if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
+                const url = new URL(value);
+                if (url.protocol === 'https:' &&
+                    (url.hostname === 'linkedin.com' || url.hostname.endsWith('.linkedin.com')) &&
+                    /^\/in\/[\w%-]+\/?$/i.test(url.pathname)) {
+                    return `<a href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer"
+                        class="view-profile-btn"><i class="fab fa-linkedin"></i> View Profile</a>`;
                 }
-
-                const candidates = await response.json();
-                displayCandidates(candidates);
-                results.classList.add('show');
-                showSuccess(`Found ${candidates.length} candidates!`);
-            } catch (error) {
-                showError(`Error: ${error.message}`);
-            } finally {
-                hideLoading();
+            } catch {
+                // Ignore an invalid profile URL.
             }
+            return '';
         }
 
         function displayResults(data) {
@@ -654,18 +617,20 @@
 
         function displayCandidates(candidates) {
             candidateCount.textContent = ` (${candidates.length})`;
+            if (!candidates.length) {
+                candidatesGrid.textContent = 'No public LinkedIn profiles matched. Try a shorter job title or fewer requirements.';
+                return;
+            }
             candidatesGrid.innerHTML = candidates.map(candidate => `
                 <div class="candidate-card">
                     <div class="candidate-header">
                         <div class="candidate-name">
-                            <i class="fas fa-user"></i> ${candidate.name}
+                            <i class="fas fa-user"></i> ${escapeHtml(candidate.name)}
                         </div>
                     </div>
-                    <div class="candidate-headline">${candidate.headline}</div>
+                    <div class="candidate-headline">${escapeHtml(candidate.headline)}</div>
                     <div class="candidate-actions">
-                        <a href="${candidate.linkedin_url}" target="_blank" class="view-profile-btn">
-                            <i class="fab fa-linkedin"></i> View Profile
-                        </a>
+                        ${profileLink(candidate.linkedin_url)}
                     </div>
                 </div>
             `).join('');
@@ -676,21 +641,19 @@
                 <div class="candidate-card">
                     <div class="candidate-header">
                         <div class="candidate-name">
-                            <i class="fas fa-user"></i> ${candidate.name}
+                            <i class="fas fa-user"></i> ${escapeHtml(candidate.name)}
                         </div>
-                        <div class="score-badge">Score: ${candidate.score}/10</div>
+                        <div class="score-badge">Score: ${escapeHtml(candidate.score)}/10</div>
                     </div>
-                    <div class="candidate-headline">${candidate.headline}</div>
+                    <div class="candidate-headline">${escapeHtml(candidate.headline)}</div>
                     <div class="candidate-actions">
-                        <a href="${candidate.linkedin_url}" target="_blank" class="view-profile-btn">
-                            <i class="fab fa-linkedin"></i> View Profile
-                        </a>
+                        ${profileLink(candidate.linkedin_url)}
                     </div>
                     <div class="breakdown-grid">
                         ${Object.entries(candidate.breakdown).map(([key, value]) => `
                             <div class="breakdown-item">
-                                <div class="breakdown-label">${key.charAt(0).toUpperCase() + key.slice(1)}</div>
-                                <div class="breakdown-score">${value}/10</div>
+                                <div class="breakdown-label">${escapeHtml(key.charAt(0).toUpperCase() + key.slice(1))}</div>
+                                <div class="breakdown-score">${escapeHtml(value)}/10</div>
                             </div>
                         `).join('')}
                     </div>
@@ -702,9 +665,9 @@
             outreachMessages.innerHTML = messages.map((message, idx) => `
                 <div class="outreach-card">
                     <div class="outreach-candidate">
-                        <i class="fas fa-user"></i> ${message.candidate}
+                        <i class="fas fa-user"></i> ${escapeHtml(message.candidate)}
                     </div>
-                    <div class="outreach-message" id="outreach-message-${idx}">${message.message}</div>
+                    <div class="outreach-message" id="outreach-message-${idx}">${escapeHtml(message.message)}</div>
                     <button class="btn copy-btn" data-idx="${idx}"><i class="fas fa-copy"></i> Copy</button>
                 </div>
             `).join('');
@@ -714,14 +677,16 @@
                 btn.addEventListener('click', function() {
                     const idx = this.getAttribute('data-idx');
                     const msg = document.getElementById(`outreach-message-${idx}`).innerText;
-                    navigator.clipboard.writeText(msg).then(() => {
-                        showSuccess('Message copied to clipboard!');
-                    });
+                    navigator.clipboard.writeText(msg).then(
+                        () => showSuccess('Message copied to clipboard.'),
+                        () => showError('Clipboard access failed. You can select and copy the draft.')
+                    );
                 });
             });
         }
 
         function showLoading() {
+            document.getElementById('requestStatus')?.remove();
             loading.style.display = 'block';
             results.classList.remove('show');
             clearResults();
@@ -737,20 +702,22 @@
             fastSearch.disabled = false;
         }
 
+        function showStatus(message, isError) {
+            document.getElementById('requestStatus')?.remove();
+            const status = document.createElement('div');
+            status.id = 'requestStatus';
+            status.className = isError ? 'error' : 'success';
+            status.setAttribute('role', isError ? 'alert' : 'status');
+            status.textContent = message;
+            document.querySelector('.card').appendChild(status);
+        }
+
         function showError(message) {
-            const errorDiv = document.createElement('div');
-            errorDiv.className = 'error';
-            errorDiv.innerHTML = `<i class="fas fa-exclamation-triangle"></i> ${message}`;
-            document.querySelector('.card').appendChild(errorDiv);
-            setTimeout(() => errorDiv.remove(), 5000);
+            showStatus(message, true);
         }
 
         function showSuccess(message) {
-            const successDiv = document.createElement('div');
-            successDiv.className = 'success';
-            successDiv.innerHTML = `<i class="fas fa-check-circle"></i> ${message}`;
-            document.querySelector('.card').appendChild(successDiv);
-            setTimeout(() => successDiv.remove(), 5000);
+            showStatus(message, false);
         }
     </script>
 </body>

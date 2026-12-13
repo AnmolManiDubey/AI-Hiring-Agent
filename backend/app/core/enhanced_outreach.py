@@ -1,27 +1,19 @@
-import os
-from groq import Groq
-from dotenv import load_dotenv
-import json
+import logging
 
-load_dotenv()
+from .ai import groq_client, groq_model
+
+logger = logging.getLogger(__name__)
 
 class EnhancedOutreach:
     def __init__(self):
-        self.groq_api_key = os.getenv('GROQ_API_KEY')
-        if self.groq_api_key:
-            self.groq_client = Groq(api_key=self.groq_api_key)
-            self.use_groq = True
-        else:
-            print("Warning: Groq API key not found. Using basic outreach.")
-            self.use_groq = False
+        self.groq_client = groq_client()
 
     def generate_personalized_message(self, candidate, job_description):
-        """Use Groq/Llama to generate personalized outreach messages"""
-        if not self.use_groq:
+        """Use Groq to generate personalized outreach messages"""
+        if not self.groq_client:
             return self._generate_basic_message(candidate, job_description)
         
         # Extract candidate details for personalization
-        candidate_name = candidate.get("name", "").split()[0] if candidate.get("name") else "there"
         headline = candidate.get("headline", "")
         companies = candidate.get("companies", [])
         skills = candidate.get("skills", [])
@@ -39,7 +31,7 @@ class EnhancedOutreach:
         - Headline: {headline}
         - Companies: {', '.join(companies) if companies else 'Not specified'}
         - Skills: {', '.join(skills) if skills else 'Not specified'}
-        - Experience: {experience_years} years
+        - Experience: {str(experience_years) + " years" if experience_years else "Not specified"}
         - Role Level: {role_level}
         - Industry: {industry}
         
@@ -50,17 +42,17 @@ class EnhancedOutreach:
         4. Keep it professional but friendly
         5. Include a clear call-to-action
         6. Keep it under 150 words
-        7. Make it sound natural and not overly salesy
+        7. Use only stated profile facts and do not invent details
         
         Return only the message text, no additional formatting.
         """
         
         try:
             response = self.groq_client.chat.completions.create(
-                model="llama-3.3-70b-versatile",
+                model=groq_model(),
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.7,
-                max_tokens=200
+                max_completion_tokens=768
             )
             
             message = response.choices[0].message.content.strip()
@@ -72,7 +64,7 @@ class EnhancedOutreach:
             return message if message else self._generate_basic_message(candidate, job_description)
                 
         except Exception as e:
-            print(f"Error generating message with Groq: {e}")
+            logger.info("Groq outreach failed (%s)", type(e).__name__)
             return self._generate_basic_message(candidate, job_description)
 
     def _generate_basic_message(self, candidate, job_description):
@@ -80,17 +72,12 @@ class EnhancedOutreach:
         name = candidate.get("name", "").split()[0] if candidate.get("name") else "there"
         headline = candidate.get("headline", "")
         
-        # Extract company from headline
-        company = ""
-        if " at " in headline:
-            company = headline.split(" at ")[-1].split()[0]
-        
-        message = f"Hi {name}, I noticed your background as {headline}"
-        if company:
-            message += f" at {company}"
-        message += ". I'd love to connect regarding a new opportunity that seems like a great fit for your experience. Would you be interested in a brief conversation?"
-        
-        return message
+        reference = f"I came across your LinkedIn profile and noticed this in your background: {headline}" if headline else "I came across your LinkedIn profile"
+        return (
+            f"Hi {name}, {reference.rstrip('.')}."
+            " I'd like to share a role we're hiring for. Would you be open to a brief conversation?"
+        )
+
 
 def generate_outreach_enhanced(scored_candidates, job_description):
     """Enhanced outreach generation using Groq API"""
