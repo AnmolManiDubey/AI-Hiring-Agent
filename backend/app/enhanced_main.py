@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from typing import Annotated
 
 from .core.ai import groq_model
@@ -13,7 +13,7 @@ from .core.enhanced_outreach import generate_outreach_enhanced
 from .core.enhanced_scoring import score_candidates_enhanced, score_candidates_fast
 from .core.sourcing import EnhancedLinkedInSourcingAgent, SearchError
 
-app = FastAPI(title="LinkedIn Sourcing Agent API", version="2.1.0")
+app = FastAPI(title="LinkedIn Sourcing Agent API", version="2.2.0")
 
 origins = os.getenv("FRONTEND_ORIGINS", "https://ai-hiring-agent.vercel.app")
 app.add_middleware(
@@ -40,8 +40,36 @@ class JobDescription(BaseModel):
     description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
 
 
-class SearchRequest(JobDescription):
+SearchPhrase = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class SearchCriteria(BaseModel):
+    role: SearchPhrase | None = None
+    skills: list[SearchPhrase] = Field(default_factory=list, max_length=6)
+    location: SearchPhrase | None = None
+    seniority: SearchPhrase | None = None
+
+    def search_phrases(self):
+        return [phrase for phrase in (self.seniority, self.role, self.location, *self.skills) if phrase]
+
+
+class SearchRequest(BaseModel):
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=10000)] = ""
     profile_count: int = Field(default=10, ge=1, le=30)
+    criteria: SearchCriteria = Field(default_factory=SearchCriteria)
+
+    @model_validator(mode="after")
+    def require_job_input(self):
+        if not self.description and not (self.criteria.role or self.criteria.skills):
+            raise ValueError("Enter a job description, role, or skill.")
+        return self
+
+    def job_context(self):
+        phrases = self.criteria.search_phrases()
+        if not phrases:
+            return self.description
+        criteria = f"Search criteria: {', '.join(phrases)}"
+        return f"{criteria}\n\n{self.description}".strip()
 
 
 class CandidateResponse(BaseModel):
@@ -79,8 +107,15 @@ class PipelineResponse(BaseModel):
 
 def find_candidates(request: SearchRequest, use_ai: bool):
     try:
+        criteria = request.criteria
+        broader_phrases = [phrase for phrase in (criteria.seniority, criteria.role, criteria.location) if phrase]
         return agent.search_linkedin(
-            request.description, use_ai_analysis=use_ai, num_results=request.profile_count
+            request.description,
+            use_ai_analysis=use_ai,
+            num_results=request.profile_count,
+            search_phrases=criteria.search_phrases(),
+            broader_phrases=broader_phrases if criteria.role and criteria.skills else [],
+            supplement_description=not (criteria.role or criteria.skills),
         )
     except SearchError as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from None
@@ -130,8 +165,9 @@ def full_pipeline(request: SearchRequest):
     candidates = find_candidates(request, use_ai=True)
     if not candidates:
         return {"candidates": [], "scored_candidates": [], "outreach_messages": []}
-    scored = score_candidates_enhanced(candidates, request.description)
-    messages = generate_outreach_enhanced(scored[:5], request.description)
+    job_context = request.job_context()
+    scored = score_candidates_enhanced(candidates, job_context)
+    messages = generate_outreach_enhanced(scored[:5], job_context)
     return {"candidates": candidates, "scored_candidates": scored, "outreach_messages": messages}
 
 
@@ -139,6 +175,7 @@ def full_pipeline(request: SearchRequest):
 def health_check():
     return {
         "status": "healthy",
+        "version": app.version,
         "search_provider": agent.provider or None,
         "search_configured": agent.search_configured,
         "google_available": agent.google_configured,

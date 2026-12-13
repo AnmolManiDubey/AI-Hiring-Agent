@@ -46,6 +46,7 @@ An AI-powered tool that automates the hiring pipeline — from sourcing LinkedIn
 * Public LinkedIn profile discovery with URL validation and deduplication
 * Optional Groq analysis of the search result title and snippet
 * Fast Search skips Groq entirely
+* Enter a role, up to six skills, location, or seniority to focus search. A role or skill can also start a search without a pasted job description.
 * Zero matches return an empty result. Provider errors return a message identifying the source of the failure.
 
 ### 📊 Intelligent Scoring
@@ -59,6 +60,7 @@ An AI-powered tool that automates the hiring pipeline — from sourcing LinkedIn
 * Groq API-based outreach message generation
 * Customized, context-aware messages
 * Copy-to-clipboard enabled
+* Save candidates to a shortlist in your browser and export it to CSV.
 
 ### 🖥️ Clean UI
 

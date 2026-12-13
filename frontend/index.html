@@ -98,6 +98,75 @@
             background: white;
         }
 
+        .criteria {
+            border: 0;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+            gap: 12px;
+            margin-top: 20px;
+        }
+
+        .criteria legend {
+            font-weight: 700;
+            margin-bottom: 8px;
+        }
+
+        .criteria label {
+            font-weight: 600;
+            font-size: .9rem;
+        }
+
+        .criteria input, .criteria select {
+            width: 100%;
+            margin-top: 4px;
+            padding: 10px 12px;
+            border: 1px solid #cbd5e0;
+            border-radius: 8px;
+            background: white;
+            color: inherit;
+            font: inherit;
+            font-weight: 400;
+        }
+
+        .shortlist-header, .shortlist-item, .candidate-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .shortlist-header, .shortlist-item {
+            justify-content: space-between;
+        }
+
+        .shortlist-header h2 {
+            margin-bottom: 0;
+        }
+
+        .shortlist-item {
+            padding: 10px 0;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        .shortlist-item a {
+            color: #4338a0;
+            overflow-wrap: anywhere;
+        }
+
+        .secondary-btn {
+            border: 1px solid #667eea;
+            border-radius: 10px;
+            padding: 8px 12px;
+            color: #3d398e;
+            background: white;
+            font: inherit;
+            cursor: pointer;
+        }
+
+        .secondary-btn[aria-pressed="true"], .secondary-btn:hover {
+            background: #eef0ff;
+        }
+
         .profile-count-row {
             display: flex;
             align-items: center;
@@ -457,14 +526,35 @@
         </div>
 
         <div class="card">
-            <h2 class="section-title">
-                <i class="fas fa-file-alt"></i> Job Description
-            </h2>
+            <label for="jobDescription" class="section-title">
+                <i class="fas fa-file-alt"></i> Job description
+            </label>
             <textarea 
                 id="jobDescription" 
                 class="job-input" maxlength="10000"
-                placeholder="Enter your job description here...&#10;&#10;Example: We're recruiting for a Software Engineer, ML Research role at Windsurf (the company behind Codeium) - a Forbes AI 50 company building AI-powered developer tools. They're looking for someone to train LLMs for code generation, with $140-300k + equity in Mountain View."
+                placeholder="Paste the job description for search, scoring, and outreach."
             ></textarea>
+            <fieldset class="criteria">
+                <legend>Search criteria</legend>
+                <label>Role
+                    <input id="criteriaRole" maxlength="100" placeholder="Backend engineer">
+                </label>
+                <label>Skills, comma separated
+                    <input id="criteriaSkills" maxlength="605" placeholder="Python, Django, PostgreSQL">
+                </label>
+                <label>Location
+                    <input id="criteriaLocation" maxlength="100" placeholder="Delhi">
+                </label>
+                <label>Seniority
+                    <select id="criteriaSeniority">
+                        <option value="">Any level</option>
+                        <option value="Junior">Junior</option>
+                        <option value="Mid-level">Mid-level</option>
+                        <option value="Senior">Senior</option>
+                        <option value="Lead">Lead</option>
+                    </select>
+                </label>
+            </fieldset>
             <div class="profile-count-row">
                 <label for="profileCount" class="profile-count-label">Number of profiles to search:</label>
                 <select id="profileCount" class="profile-count-select">
@@ -487,6 +577,14 @@
                 </button>
             </div>
         </div>
+
+        <section class="card" id="shortlistPanel" hidden aria-labelledby="shortlistTitle">
+            <div class="shortlist-header">
+                <h2 class="section-title" id="shortlistTitle">Shortlist</h2>
+                <button class="secondary-btn" id="exportShortlist" type="button">Export CSV</button>
+            </div>
+            <ul id="shortlistItems"></ul>
+        </section>
 
         <div class="loading" id="loading">
             <div class="spinner"></div>
@@ -534,6 +632,37 @@
         const outreachMessages = document.getElementById('outreachMessages');
         const candidateCount = document.getElementById('candidateCount');
 
+        const shortlistPanel = document.getElementById('shortlistPanel');
+        const shortlistItems = document.getElementById('shortlistItems');
+        const shortlistTitle = document.getElementById('shortlistTitle');
+        const shortlistStorage = 'shortlyst.candidates.v1';
+        const shortlist = new Map();
+        const currentCandidates = new Map();
+        try {
+            const saved = JSON.parse(localStorage.getItem(shortlistStorage) ?? '[]');
+            for (const candidate of saved) {
+                const url = candidate?.linkedin_url;
+                if (validProfileUrl(url)) shortlist.set(url, candidate);
+            }
+        } catch {
+            // Search and CSV export can still work with an in-memory shortlist.
+        }
+        renderShortlist();
+        document.getElementById('exportShortlist').addEventListener('click', exportShortlist);
+        document.addEventListener('click', event => {
+            const button = event.target.closest('button[data-shortlist]');
+            if (!button) return;
+            const url = button.dataset.shortlist;
+            if (shortlist.has(url)) shortlist.delete(url);
+            else if (currentCandidates.has(url)) shortlist.set(url, currentCandidates.get(url));
+            renderShortlist();
+            try {
+                localStorage.setItem(shortlistStorage, JSON.stringify([...shortlist.values()]));
+            } catch {
+                showError('This browser could not save your shortlist. Export it before closing the page.');
+            }
+        });
+
         runPipeline.addEventListener('click', () => runSearch('/full-pipeline'));
         searchOnly.addEventListener('click', () => runSearch('/search'));
         fastSearch.addEventListener('click', () => runSearch('/search-fast'));
@@ -541,8 +670,17 @@
         async function runSearch(endpoint) {
             const description = jobDescription.value.trim();
             const profileCount = Number(document.getElementById('profileCount').value);
-            if (!description) {
-                showError('Please enter a job description.');
+            const role = document.getElementById('criteriaRole').value.trim() || null;
+            const location = document.getElementById('criteriaLocation').value.trim() || null;
+            const seniority = document.getElementById('criteriaSeniority').value || null;
+            const skills = document.getElementById('criteriaSkills').value.split(',')
+                .map(skill => skill.trim()).filter(Boolean);
+            if (skills.length > 6 || skills.some(skill => skill.length > 100)) {
+                showError('Enter up to six skills, each 100 characters or fewer.');
+                return;
+            }
+            if (!description && !role && !skills.length) {
+                showError('Enter a job description, role, or skill.');
                 return;
             }
 
@@ -551,7 +689,9 @@
                 const response = await fetch(`${API_BASE}${endpoint}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ description, profile_count: profileCount })
+                    body: JSON.stringify({
+                        description, profile_count: profileCount, criteria: { role, skills, location, seniority }
+                    })
                 });
                 const data = await response.json().catch(() => null);
                 if (!response.ok || !data) {
@@ -586,19 +726,69 @@
             return element.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
-        function profileLink(value) {
+        function validProfileUrl(value) {
             try {
                 const url = new URL(value);
                 if (url.protocol === 'https:' &&
                     (url.hostname === 'linkedin.com' || url.hostname.endsWith('.linkedin.com')) &&
-                    /^\/in\/[\w%-]+\/?$/i.test(url.pathname)) {
-                    return `<a href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer"
-                        class="view-profile-btn"><i class="fab fa-linkedin"></i> View Profile</a>`;
-                }
+                    /^\/in\/[\w%-]+\/?$/i.test(url.pathname)) return url.href;
             } catch {
                 // Ignore an invalid profile URL.
             }
             return '';
+        }
+
+        function profileLink(value) {
+            const url = validProfileUrl(value);
+            return url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"
+                class="view-profile-btn"><i class="fab fa-linkedin"></i> View Profile</a>` : '';
+        }
+
+        function candidateActions(candidate) {
+            const url = validProfileUrl(candidate.linkedin_url);
+            if (!url) return '';
+            currentCandidates.set(url, { name: candidate.name, headline: candidate.headline, linkedin_url: url });
+            const saved = shortlist.has(url);
+            return `${profileLink(url)}
+                <button class="secondary-btn" type="button" data-shortlist="${escapeHtml(url)}"
+                    aria-pressed="${saved}">${saved ? 'Saved' : 'Shortlist'}</button>`;
+        }
+
+        function renderShortlist() {
+            shortlistPanel.hidden = !shortlist.size;
+            shortlistTitle.textContent = `Shortlist (${shortlist.size})`;
+            shortlistItems.innerHTML = [...shortlist.values()].map(candidate => `
+                <li class="shortlist-item">
+                    <a href="${escapeHtml(candidate.linkedin_url)}" target="_blank" rel="noopener noreferrer">
+                        ${escapeHtml(candidate.name)}
+                    </a>
+                    <button class="secondary-btn" type="button"
+                        data-shortlist="${escapeHtml(candidate.linkedin_url)}"
+                        aria-label="Remove ${escapeHtml(candidate.name)} from shortlist">Remove</button>
+                </li>
+            `).join('');
+            document.querySelectorAll('[data-shortlist][aria-pressed]').forEach(button => {
+                const saved = shortlist.has(button.dataset.shortlist);
+                button.setAttribute('aria-pressed', String(saved));
+                button.textContent = saved ? 'Saved' : 'Shortlist';
+            });
+        }
+
+        function exportShortlist() {
+            const rows = [['Name', 'Headline', 'LinkedIn URL'], ...[...shortlist.values()].map(candidate =>
+                [candidate.name, candidate.headline, candidate.linkedin_url]
+            )];
+            const csv = rows.map(row => row.map(value => {
+                const text = String(value ?? '');
+                const safe = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(text) ? "'" + text : text;
+                return '"' + safe.replaceAll('"', '""') + '"';
+            }).join(',')).join('\r\n');
+            const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'shortlyst-candidates.csv';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
 
         function displayResults(data) {
@@ -609,6 +799,7 @@
         }
 
         function clearResults() {
+            currentCandidates.clear();
             candidatesGrid.innerHTML = '';
             scoredCandidatesGrid.innerHTML = '';
             outreachMessages.innerHTML = '';
@@ -630,7 +821,7 @@
                     </div>
                     <div class="candidate-headline">${escapeHtml(candidate.headline)}</div>
                     <div class="candidate-actions">
-                        ${profileLink(candidate.linkedin_url)}
+                        ${candidateActions(candidate)}
                     </div>
                 </div>
             `).join('');
@@ -647,7 +838,7 @@
                     </div>
                     <div class="candidate-headline">${escapeHtml(candidate.headline)}</div>
                     <div class="candidate-actions">
-                        ${profileLink(candidate.linkedin_url)}
+                        ${candidateActions(candidate)}
                     </div>
                     <div class="breakdown-grid">
                         ${Object.entries(candidate.breakdown).map(([key, value]) => `

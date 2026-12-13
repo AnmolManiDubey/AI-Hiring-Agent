@@ -193,17 +193,29 @@ class EnhancedLinkedInSourcingAgent:
         except Exception as error:
             logger.info("Groq profile extraction failed (%s)", type(error).__name__)
 
-    def search_linkedin(self, job_description, use_ai_analysis=True, num_results=10):
+    def search_linkedin(
+        self, job_description, use_ai_analysis=True, num_results=10, *,
+        search_phrases=(), broader_phrases=(), supplement_description=False,
+    ):
         if not self.search_configured:
             raise SearchError(503, "Search provider is not configured. Set a Brave API key or Google API key and search engine ID.")
-        terms = self._query_terms(job_description, use_ai_analysis)
+        if search_phrases:
+            description_terms = self._query_terms(job_description, use_ai_analysis) if supplement_description else ""
+            terms = " ".join(QUERY_WORD.findall(" ".join([*search_phrases, description_terms]).lower()))[:300]
+        else:
+            terms = self._query_terms(job_description, use_ai_analysis)
         if not terms:
             raise SearchError(422, "Enter a job title or skills to search for.")
         site = "linkedin.com" if self.provider == "brave" else "linkedin.com/in/"
         queries = [(f"site:{site} {terms}", 3)]
-        words = terms.split()
-        if self.provider == "brave" and len(words) > 4:
-            queries.append((f"site:{site} {' '.join(words[:4])}", 1))
+        if broader_phrases:
+            shorter_terms = " ".join(QUERY_WORD.findall(" ".join(broader_phrases).lower()))[:300]
+        elif not search_phrases and self.provider == "brave":
+            shorter_terms = " ".join(terms.split()[:4])
+        else:
+            shorter_terms = ""
+        if shorter_terms and shorter_terms != terms:
+            queries.append((f"site:{site} {shorter_terms}", 1))
 
         candidates = {}
         with httpx.Client(timeout=8.0) as client:

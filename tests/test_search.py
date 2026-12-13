@@ -33,6 +33,39 @@ class SearchTests(unittest.TestCase):
         for payload in ({"description": "   "}, {"description": "Python", "profile_count": 31}):
             self.assertEqual(self.client.post("/search-fast", json=payload).status_code, 422)
 
+    def test_explicit_criteria_replace_prose_and_keep_location_on_retry(self):
+        agent = self.agent(BRAVE_SEARCH_API_KEY="fixture")
+        agent.groq_client = Mock()
+        profile = {"url": "https://linkedin.com/in/test-person", "title": "Test Person"}
+        criteria = {"role": "Backend Engineer", "location": "Delhi", "seniority": "Senior", "skills": ["Django"]}
+        with patch.object(enhanced_main, "agent", agent), patch.object(
+            agent, "_fetch_page", side_effect=[([], False), ([profile], False)]
+        ) as fetch:
+            response = self.client.post("/search", json={"description": "Old role in Toronto", "criteria": criteria})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()[0]["name"], "Test Person")
+        self.assertEqual([call.args[1:] for call in fetch.call_args_list], [
+            ("site:linkedin.com senior backend engineer delhi django", 0),
+            ("site:linkedin.com senior backend engineer delhi", 0),
+        ])
+        prompt_calls = agent.groq_client.chat.completions.create.call_args_list
+        self.assertEqual(len(prompt_calls), 1)  # Only profile enrichment uses Groq.
+
+    def test_role_only_pipeline_passes_job_context_to_scoring_and_outreach(self):
+        agent = self.agent(BRAVE_SEARCH_API_KEY="fixture")
+        profile = {"url": "https://linkedin.com/in/test-person", "title": "Test Person"}
+        with patch.object(enhanced_main, "agent", agent), patch.object(
+            agent, "_fetch_page", return_value=([profile], False)
+        ), patch.object(enhanced_main, "score_candidates_enhanced", return_value=[]) as scoring, patch.object(
+            enhanced_main, "generate_outreach_enhanced", return_value=[]
+        ) as outreach:
+            response = self.client.post("/full-pipeline", json={"criteria": {"role": "Software Engineer"}})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(scoring.call_args.args[1], "Search criteria: Software Engineer")
+        outreach.assert_called_once_with([], "Search criteria: Software Engineer")
+
     def test_brave_paginates_and_accepts_only_unique_linkedin_people(self):
         agent = self.agent(BRAVE_SEARCH_API_KEY="fixture")
         agent.groq_client = Mock()
